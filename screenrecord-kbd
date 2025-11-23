@@ -1,0 +1,46 @@
+#!/bin/bash
+# Keyboard-friendly screen recording (no mouse required)
+
+[[ -f ~/.config/user-dirs.dirs ]] && source ~/.config/user-dirs.dirs
+OUTPUT_DIR="${OMARCHY_SCREENRECORD_DIR:-${XDG_VIDEOS_DIR:-$HOME/Videos}}"
+PIDFILE="/tmp/screenrecord-kbd.pid"
+
+if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+  # Stop recording
+  pkill -SIGINT -f "gpu-screen-recorder"
+
+  # Wait for process to fully finish and file to be written
+  count=0
+  while pgrep -f "gpu-screen-recorder" >/dev/null && [ $count -lt 50 ]; do
+    sleep 0.1
+    count=$((count + 1))
+  done
+
+  rm -f "$PIDFILE"
+  pkill -RTMIN+8 waybar  # Update waybar indicator
+
+  # Open file manager to Videos folder
+  nautilus "$OUTPUT_DIR" 2>/dev/null &
+
+  notify-send "Screen recording stopped" "Opening file manager..." -t 2000
+else
+  # Save currently focused window to restore it after recording starts
+  active_window=$(hyprctl activewindow -j | jq -r '.address')
+
+  # Start recording whole screen (includes waybar and all overlays)
+  filename="$OUTPUT_DIR/screenrecording-$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+
+  notify-send "Screen recording started" "Recording full screen\nPress Super+S again to stop" -t 3000
+
+  gpu-screen-recorder -w screen -f 60 -c mp4 -encoder cpu -a default_output -o "$filename" &
+  echo $! > "$PIDFILE"
+  pkill -RTMIN+8 waybar  # Update waybar indicator
+
+  # Restore focus to the window that was active before recording started (if it still exists)
+  if [[ -n "$active_window" && "$active_window" != "null" ]]; then
+    sleep 0.1  # Brief delay to let recording start
+    if hyprctl clients -j | jq -e ".[] | select(.address == \"$active_window\")" >/dev/null 2>&1; then
+      hyprctl dispatch focuswindow "address:$active_window"
+    fi
+  fi
+fi
